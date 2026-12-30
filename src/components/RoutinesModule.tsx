@@ -93,6 +93,7 @@ export default function RoutinesModule() {
   const [restLeft, setRestLeft] = useState(0);
   const [timerRunning, setTimerRunning] = useState(false);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
 
   useEffect(() => {
     const init = async () => {
@@ -120,6 +121,41 @@ export default function RoutinesModule() {
     };
   }, [routineRunning]);
 
+  const playRestEndSound = () => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return;
+
+      const ctx = audioCtxRef.current ?? new AudioCtx();
+      audioCtxRef.current = ctx;
+
+      if (ctx.state === "suspended") {
+        ctx.resume();
+      }
+
+      [0, 0.22].forEach((offset) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(880, ctx.currentTime + offset);
+        gain.gain.setValueAtTime(0.25, ctx.currentTime + offset);
+        gain.gain.exponentialRampToValueAtTime(
+          0.001,
+          ctx.currentTime + offset + 0.18
+        );
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + offset);
+        osc.stop(ctx.currentTime + offset + 0.18);
+      });
+    } catch {
+      // Ignorar si el navegador bloquea el audio
+    }
+  };
+
   useEffect(() => {
     if (!timerRunning) {
       if (timerRef.current) clearInterval(timerRef.current);
@@ -130,6 +166,10 @@ export default function RoutinesModule() {
         if (prev <= 1) {
           setTimerRunning(false);
           if (timerRef.current) clearInterval(timerRef.current);
+          playRestEndSound();
+          if (typeof navigator !== "undefined" && navigator.vibrate) {
+            navigator.vibrate([200, 100, 200]);
+          }
           return 0;
         }
         return prev - 1;
@@ -149,6 +189,21 @@ export default function RoutinesModule() {
   };
 
   const startTimer = () => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      if (AudioCtx) {
+        if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
+        if (audioCtxRef.current.state === "suspended") {
+          audioCtxRef.current.resume();
+        }
+      }
+    } catch {
+      // Ignorar
+    }
+
     setRestLeft((prev) => (prev > 0 ? prev : restDuration));
     setTimerRunning(true);
   };
@@ -166,6 +221,15 @@ export default function RoutinesModule() {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
     return `${m}:${String(s).padStart(2, "0")}`;
+  };
+
+  const getExerciseGroup = (exerciseName: string): MuscleGroup | null => {
+    for (const group of ALL_MUSCLE_GROUPS) {
+      if ((MUSCLE_GROUPS[group] as readonly string[]).includes(exerciseName)) {
+        return group;
+      }
+    }
+    return null;
   };
 
   const fetchRoutines = async (uid: string) => {
@@ -763,11 +827,14 @@ export default function RoutinesModule() {
               className="w-full rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
             >
               <option value="">Selecciona un ejercicio...</option>
-              {availableExercises.map((ex) => (
-                <option key={ex} value={ex}>
-                  {ex}
-                </option>
-              ))}
+              {availableExercises.map((ex) => {
+                const group = getExerciseGroup(ex);
+                return (
+                  <option key={ex} value={ex}>
+                    {group ? `[${group}] ${ex}` : ex}
+                  </option>
+                );
+              })}
             </select>
 
             <input
@@ -809,6 +876,7 @@ export default function RoutinesModule() {
                 weight: "",
                 reps: "",
               };
+              const group = getExerciseGroup(exerciseName);
 
               return (
                 <div
@@ -816,8 +884,13 @@ export default function RoutinesModule() {
                   className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <h4 className="text-sm font-semibold text-neutral-100">
-                      {exerciseName}
+                    <h4 className="text-sm font-semibold text-neutral-100 flex items-center gap-2 flex-wrap">
+                      {group && (
+                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                          {group}
+                        </span>
+                      )}
+                      <span>{exerciseName}</span>
                     </h4>
                     <button
                       type="button"

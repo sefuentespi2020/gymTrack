@@ -3,6 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import {
+  MUSCLE_GROUPS,
+  ALL_MUSCLE_GROUPS,
+  type MuscleGroup,
+} from "@/lib/exercises";
+import {
   Dumbbell,
   Plus,
   Trash2,
@@ -16,98 +21,6 @@ import {
   ChevronDown,
   Square,
 } from "lucide-react";
-
-type MuscleGroup =
-  | "Pecho"
-  | "Espalda"
-  | "Hombros"
-  | "Bíceps"
-  | "Tríceps"
-  | "Cuádriceps"
-  | "Isquios"
-  | "Glúteos"
-  | "Pantorrillas"
-  | "Core";
-
-const ALL_MUSCLE_GROUPS: MuscleGroup[] = [
-  "Pecho",
-  "Espalda",
-  "Hombros",
-  "Bíceps",
-  "Tríceps",
-  "Cuádriceps",
-  "Isquios",
-  "Glúteos",
-  "Pantorrillas",
-  "Core",
-];
-
-const EXERCISE_CATALOG: Record<MuscleGroup, string[]> = {
-  Pecho: [
-    "Press banca con barra",
-    "Press inclinado con mancuernas",
-    "Press plano con mancuernas",
-    "Aperturas en polea",
-    "Fondos en paralelas",
-    "Press en máquina",
-  ],
-  Espalda: [
-    "Dominadas",
-    "Jalón al pecho",
-    "Remo con barra",
-    "Remo en polea baja",
-    "Remo con mancuerna a una mano",
-    "Face pull",
-  ],
-  Hombros: [
-    "Press militar con barra",
-    "Press hombro con mancuernas",
-    "Elevaciones laterales",
-    "Elevaciones frontales",
-    "Pájaros (deltoide posterior)",
-  ],
-  Bíceps: [
-    "Curl con barra",
-    "Curl alterno con mancuernas",
-    "Curl martillo",
-    "Curl en polea",
-    "Curl predicador",
-  ],
-  Tríceps: [
-    "Extensión en polea con cuerda",
-    "Press francés",
-    "Fondos en banco",
-    "Extensión tras nuca con mancuerna",
-  ],
-  Cuádriceps: [
-    "Sentadilla libre",
-    "Prensa de piernas",
-    "Extensión de cuádriceps",
-    "Sentadilla búlgara",
-    "Zancadas",
-  ],
-  Isquios: [
-    "Peso muerto rumano",
-    "Curl femoral tumbado",
-    "Curl femoral sentado",
-  ],
-  Glúteos: [
-    "Hip thrust",
-    "Puente de glúteo",
-    "Patada en polea",
-    "Abducción en máquina",
-  ],
-  Pantorrillas: [
-    "Elevación de talones de pie",
-    "Elevación de talones sentado",
-  ],
-  Core: [
-    "Plancha",
-    "Crunch en polea",
-    "Elevación de piernas colgado",
-    "Rueda abdominal",
-  ],
-};
 
 type Routine = {
   id: string;
@@ -131,14 +44,9 @@ type WorkoutHistoryItem = {
   sets: SetEntry[];
 };
 
-const REST_OPTIONS = [
-  { label: "30s", sec: 30 },
-  { label: "1m", sec: 60 },
-  { label: "1m 30s", sec: 90 },
-  { label: "2m", sec: 120 },
-  { label: "3m", sec: 180 },
-  { label: "5m", sec: 300 },
-];
+const MIN_REST_SEC = 30;
+const MAX_REST_SEC = 300; // 5 minutos
+const REST_STEP_SEC = 30;
 
 export default function RoutinesModule() {
   const [userId, setUserId] = useState<string | null>(null);
@@ -154,6 +62,9 @@ export default function RoutinesModule() {
   const [activeLogId, setActiveLogId] = useState<string | null>(null);
   const [sessionExercises, setSessionExercises] = useState<string[]>([]);
   const [sessionSets, setSessionSets] = useState<SetEntry[]>([]);
+  const [lastSetsByExercise, setLastSetsByExercise] = useState<
+    Record<string, SetEntry[]>
+  >({});
 
   // Inputs por ejercicio (peso y reps independientes)
   const [draftInputs, setDraftInputs] = useState<
@@ -228,6 +139,14 @@ export default function RoutinesModule() {
       if (timerRef.current) clearInterval(timerRef.current);
     };
   }, [timerRunning]);
+
+  const adjustRestDuration = (delta: number) => {
+    setRestDuration((prev) => {
+      const next = Math.min(MAX_REST_SEC, Math.max(MIN_REST_SEC, prev + delta));
+      if (!timerRunning) setRestLeft(0);
+      return next;
+    });
+  };
 
   const startTimer = () => {
     setRestLeft((prev) => (prev > 0 ? prev : restDuration));
@@ -325,7 +244,7 @@ export default function RoutinesModule() {
     setRoutines((prev) => prev.filter((r) => r.id !== routineId));
   };
 
-  const openRoutine = (routine: Routine) => {
+  const openRoutine = async (routine: Routine) => {
     setError(null);
     setSelectedMuscles(routine.muscle_groups || []);
     setShowMuscleDropdown(false);
@@ -335,11 +254,37 @@ export default function RoutinesModule() {
     setSessionExercises(routine.exercises || []);
     setDraftInputs({});
     setSessionSets([]);
+    setLastSetsByExercise({});
     setActiveLogId(null);
     setRoutineStarted(false);
     setRoutineRunning(false);
     setRoutineElapsed(0);
     setActiveRoutine(routine);
+
+    if (!userId) return;
+
+    const { data: prevLogs } = await supabase
+      .from("workout_logs")
+      .select(
+        "id, created_at, workout_sets(id, exercise_name, weight, reps, set_number, completed_at)"
+      )
+      .eq("user_id", userId)
+      .eq("routine_id", routine.id)
+      .order("created_at", { ascending: false })
+      .limit(5);
+
+    const grouped: Record<string, SetEntry[]> = {};
+    for (const log of prevLogs || []) {
+      const sets = Array.isArray(log.workout_sets) ? log.workout_sets : [];
+      for (const s of sets) {
+        if (!grouped[s.exercise_name]) {
+          grouped[s.exercise_name] = sets
+            .filter((x) => x.exercise_name === s.exercise_name)
+            .sort((a, b) => a.set_number - b.set_number);
+        }
+      }
+    }
+    setLastSetsByExercise(grouped);
   };
 
   const startRoutine = async () => {
@@ -391,6 +336,7 @@ export default function RoutinesModule() {
     setActiveRoutine(null);
     setSessionExercises([]);
     setSessionSets([]);
+    setLastSetsByExercise({});
   };
 
   const toggleMuscleGroup = async (group: MuscleGroup) => {
@@ -423,7 +369,7 @@ export default function RoutinesModule() {
   const availableExercises = Array.from(
     new Set([
       ...(activeRoutine?.exercises || []),
-      ...selectedMuscles.flatMap((g) => EXERCISE_CATALOG[g] || []),
+      ...selectedMuscles.flatMap((g) => MUSCLE_GROUPS[g] || []),
     ])
   );
 
@@ -685,7 +631,7 @@ export default function RoutinesModule() {
           </div>
         </div>
 
-        {/* Temporizador manual de descanso */}
+        {/* Temporizador manual de descanso (+/- 30s) */}
         <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold flex items-center gap-1.5">
@@ -698,25 +644,29 @@ export default function RoutinesModule() {
                 : formatTime(restDuration)}
             </span>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {REST_OPTIONS.map((opt) => (
-              <button
-                key={opt.sec}
-                type="button"
-                onClick={() => {
-                  setRestDuration(opt.sec);
-                  if (!timerRunning) setRestLeft(0);
-                }}
-                className={`px-2.5 py-1 rounded-lg text-xs border transition ${
-                  restDuration === opt.sec
-                    ? "bg-emerald-500/20 border-emerald-500 text-emerald-300"
-                    : "bg-neutral-950 border-neutral-800 text-neutral-400 hover:border-neutral-700"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => adjustRestDuration(-REST_STEP_SEC)}
+              disabled={restDuration <= MIN_REST_SEC}
+              className="flex-1 py-1.5 rounded-lg text-xs font-semibold border border-neutral-800 bg-neutral-950 hover:border-neutral-600 disabled:opacity-40 disabled:cursor-not-allowed transition"
+            >
+              -30s
+            </button>
+            <span className="font-mono text-sm font-semibold text-neutral-200 px-3">
+              {formatTime(restDuration)}
+            </span>
+            <button
+              type="button"
+              onClick={() => adjustRestDuration(REST_STEP_SEC)}
+              disabled={restDuration >= MAX_REST_SEC}
+              className="flex-1 py-1.5 rounded-lg text-xs font-semibold border border-neutral-800 bg-neutral-950 hover:border-neutral-600 disabled:opacity-40 disabled:cursor-not-allowed transition"
+            >
+              +30s
+            </button>
           </div>
+
           <div className="flex gap-2">
             {!timerRunning ? (
               <button
@@ -880,6 +830,15 @@ export default function RoutinesModule() {
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
+
+                  {lastSetsByExercise[exerciseName]?.length > 0 && (
+                    <p className="text-[11px] text-neutral-400 font-mono">
+                      Última vez:{" "}
+                      {lastSetsByExercise[exerciseName]
+                        .map((s) => `${s.weight}kg×${s.reps}`)
+                        .join(" · ")}
+                    </p>
+                  )}
 
                   {setsForEx.length > 0 && (
                     <div className="space-y-1.5">

@@ -59,6 +59,7 @@ export default function DailyLogModule() {
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [chartRefreshKey, setChartRefreshKey] = useState(0);
+  const [showCharts, setShowCharts] = useState(false);
 
   // Metas
   const [goals, setGoals] = useState<DailyGoals>(DEFAULT_GOALS);
@@ -414,9 +415,24 @@ export default function DailyLogModule() {
 
         <div className="grid grid-cols-3 gap-3 text-xs pt-1">
           {[
-            { label: "Proteína", val: totals.protein, goal: goals.protein_goal, color: "bg-blue-500" },
-            { label: "Carbs", val: totals.carbs, goal: goals.carbs_goal, color: "bg-amber-500" },
-            { label: "Grasas", val: totals.fat, goal: goals.fat_goal, color: "bg-purple-500" },
+            {
+              label: "Proteína",
+              val: totals.protein,
+              goal: goals.protein_goal,
+              color: "bg-blue-500",
+            },
+            {
+              label: "Carbs",
+              val: totals.carbs,
+              goal: goals.carbs_goal,
+              color: "bg-amber-500",
+            },
+            {
+              label: "Grasas",
+              val: totals.fat,
+              goal: goals.fat_goal,
+              color: "bg-purple-500",
+            },
           ].map((m) => (
             <div key={m.label} className="space-y-1">
               <div className="flex justify-between">
@@ -625,8 +641,20 @@ export default function DailyLogModule() {
         )}
       </div>
 
-      {/* Gráficos semanales con actualización automática */}
-      <WeeklyCharts goals={goals} refreshKey={chartRefreshKey} />
+      {/* Gráficos semanales (ocultos por defecto) */}
+      <div className="space-y-3">
+        <button
+          type="button"
+          onClick={() => setShowCharts((v) => !v)}
+          className="w-full py-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-neutral-600 text-xs font-semibold text-neutral-200 transition"
+        >
+          {showCharts ? "Ocultar gráficas semanales" : "Ver gráficas semanales"}
+        </button>
+
+        {showCharts && (
+          <WeeklyCharts goals={goals} refreshKey={chartRefreshKey} />
+        )}
+      </div>
     </div>
   );
 }

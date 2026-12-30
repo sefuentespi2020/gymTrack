@@ -89,8 +89,6 @@ export default function WeeklyCharts({
   const [userId, setUserId] = useState<string | null>(null);
   const [weekStart, setWeekStart] = useState<Date>(() => getMonday(new Date()));
   const [selectedMetrics, setSelectedMetrics] = useState<MetricKey[]>([
-    "calories",
-    "protein",
   ]);
   const [data, setData] = useState<DayRow[]>([]);
   const [loading, setLoading] = useState(false);

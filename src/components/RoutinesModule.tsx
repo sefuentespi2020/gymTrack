@@ -121,7 +121,7 @@ export default function RoutinesModule() {
     };
   }, [routineRunning]);
 
-  const playRestEndSound = () => {
+  const playRestEndSound = async () => {
     try {
       const AudioCtx =
         window.AudioContext ||
@@ -133,23 +133,22 @@ export default function RoutinesModule() {
       audioCtxRef.current = ctx;
 
       if (ctx.state === "suspended") {
-        ctx.resume();
+        await ctx.resume();
       }
 
-      [0, 0.22].forEach((offset) => {
+      const start = ctx.currentTime + 0.05;
+      // Dos pitidos claros y audibles
+      [0, 0.3].forEach((offset) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(880, ctx.currentTime + offset);
-        gain.gain.setValueAtTime(0.25, ctx.currentTime + offset);
-        gain.gain.exponentialRampToValueAtTime(
-          0.001,
-          ctx.currentTime + offset + 0.18
-        );
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(880, start + offset);
+        gain.gain.setValueAtTime(0.8, start + offset);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + offset + 0.25);
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.start(ctx.currentTime + offset);
-        osc.stop(ctx.currentTime + offset + 0.18);
+        osc.start(start + offset);
+        osc.stop(start + offset + 0.25);
       });
     } catch {
       // Ignorar si el navegador bloquea el audio
@@ -166,7 +165,7 @@ export default function RoutinesModule() {
         if (prev <= 1) {
           setTimerRunning(false);
           if (timerRef.current) clearInterval(timerRef.current);
-          playRestEndSound();
+          void playRestEndSound();
           if (typeof navigator !== "undefined" && navigator.vibrate) {
             navigator.vibrate([200, 100, 200]);
           }
@@ -197,7 +196,7 @@ export default function RoutinesModule() {
       if (AudioCtx) {
         if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
         if (audioCtxRef.current.state === "suspended") {
-          audioCtxRef.current.resume();
+          void audioCtxRef.current.resume();
         }
       }
     } catch {

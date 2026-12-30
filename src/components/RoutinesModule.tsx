@@ -88,7 +88,6 @@ const EXERCISE_CATALOG: Record<MuscleGroup, string[]> = {
     "Peso muerto rumano",
     "Curl femoral tumbado",
     "Curl femoral sentado",
-    "Buenos días",
   ],
   Glúteos: [
     "Hip thrust",
@@ -120,7 +119,8 @@ type SetEntry = {
   exercise_name: string;
   weight: number;
   reps: number;
-  created_at: string;
+  set_number: number;
+  completed_at: string;
 };
 
 type WorkoutHistoryItem = {
@@ -308,7 +308,7 @@ export default function RoutinesModule() {
     setSelectedExercise("");
     setActiveRoutine(routine);
 
-    // Crear un nuevo workout_log para esta sesión
+    // Crear un nuevo workout_log para esta sesión (incluyendo routine_name)
     const { data, error: err } = await supabase
       .from("workout_logs")
       .insert([
@@ -365,7 +365,7 @@ export default function RoutinesModule() {
 
   const handleAddSet = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeLogId || !activeRoutine) return;
+    if (!activeLogId || !activeRoutine || !userId) return;
 
     const exerciseName = customExercise.trim() || selectedExercise;
     if (!exerciseName) {
@@ -382,12 +382,17 @@ export default function RoutinesModule() {
 
     setError(null);
 
+    const nextSetNumber =
+      sessionSets.filter((s) => s.exercise_name === exerciseName).length + 1;
+
     const { data, error: err } = await supabase
       .from("workout_sets")
       .insert([
         {
+          user_id: userId,
           workout_log_id: activeLogId,
           exercise_name: exerciseName,
+          set_number: nextSetNumber,
           weight: w,
           reps: r,
         },
@@ -407,7 +412,8 @@ export default function RoutinesModule() {
         exercise_name: data.exercise_name,
         weight: Number(data.weight),
         reps: Number(data.reps),
-        created_at: data.created_at,
+        set_number: Number(data.set_number),
+        completed_at: data.completed_at,
       },
     ]);
 
@@ -455,7 +461,9 @@ export default function RoutinesModule() {
 
     const { data: logs, error: err } = await supabase
       .from("workout_logs")
-      .select("id, created_at, workout_sets(id, exercise_name, weight, reps, created_at)")
+      .select(
+        "id, created_at, workout_sets(id, exercise_name, weight, reps, set_number, completed_at)"
+      )
       .eq("user_id", userId)
       .eq("routine_id", activeRoutine.id)
       .order("created_at", { ascending: false })
@@ -707,7 +715,12 @@ export default function RoutinesModule() {
                 className="bg-neutral-900 border border-neutral-800 rounded-2xl px-4 py-3 flex items-center justify-between gap-2"
               >
                 <div>
-                  <p className="text-sm font-medium">{s.exercise_name}</p>
+                  <p className="text-sm font-medium">
+                    {s.exercise_name}{" "}
+                    <span className="text-[11px] text-neutral-500 font-mono">
+                      #{s.set_number}
+                    </span>
+                  </p>
                   <p className="text-xs text-emerald-400 font-mono">
                     {s.weight} kg × {s.reps} reps
                   </p>
@@ -747,7 +760,9 @@ export default function RoutinesModule() {
                     </p>
                     {item.sets.map((s) => (
                       <p key={s.id} className="text-xs text-neutral-200">
-                        <span className="font-medium">{s.exercise_name}:</span>{" "}
+                        <span className="font-medium">
+                          {s.exercise_name} #{s.set_number}:
+                        </span>{" "}
                         <span className="font-mono text-emerald-400">
                           {s.weight} kg × {s.reps}
                         </span>
@@ -772,10 +787,7 @@ export default function RoutinesModule() {
         </p>
       )}
 
-      <form
-        onSubmit={handleCreateRoutine}
-        className="flex gap-2"
-      >
+      <form onSubmit={handleCreateRoutine} className="flex gap-2">
         <input
           type="text"
           placeholder="Nueva rutina (ej: Empuje A, Pierna)..."

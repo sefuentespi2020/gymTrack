@@ -121,21 +121,11 @@ export default function RoutinesModule() {
     };
   }, [routineRunning]);
 
-  const playRestEndSound = async () => {
+  const playRestEndSound = () => {
+    const ctx = audioCtxRef.current;
+    if (!ctx || ctx.state !== "running") return;
+
     try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
-      if (!AudioCtx) return;
-
-      const ctx = audioCtxRef.current ?? new AudioCtx();
-      audioCtxRef.current = ctx;
-
-      if (ctx.state === "suspended") {
-        await ctx.resume();
-      }
-
       const start = ctx.currentTime + 0.05;
       // Dos pitidos claros y audibles
       [0, 0.3].forEach((offset) => {
@@ -165,7 +155,7 @@ export default function RoutinesModule() {
         if (prev <= 1) {
           setTimerRunning(false);
           if (timerRef.current) clearInterval(timerRef.current);
-          void playRestEndSound();
+          playRestEndSound();
           if (typeof navigator !== "undefined" && navigator.vibrate) {
             navigator.vibrate([200, 100, 200]);
           }
@@ -194,10 +184,19 @@ export default function RoutinesModule() {
         (window as unknown as { webkitAudioContext: typeof AudioContext })
           .webkitAudioContext;
       if (AudioCtx) {
-        if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
-        if (audioCtxRef.current.state === "suspended") {
-          void audioCtxRef.current.resume();
+        if (!audioCtxRef.current) {
+          audioCtxRef.current = new AudioCtx();
         }
+        const ctx = audioCtxRef.current;
+        if (ctx.state === "suspended") {
+          void ctx.resume();
+        }
+        // Truco obligatorio para iOS Safari: emitir 1 muestra silenciosa en el gesto del usuario
+        const buffer = ctx.createBuffer(1, 1, 22050);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        source.start(0);
       }
     } catch {
       // Ignorar

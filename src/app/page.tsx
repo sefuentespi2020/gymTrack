@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { Dumbbell, Utensils, LogOut } from "lucide-react";
+import RoutinesModule from "@/components/RoutinesModule";
 
 export default function HomePage() {
   const router = useRouter();
@@ -13,7 +14,9 @@ export default function HomePage() {
 
   useEffect(() => {
     const checkUser = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
       if (!session) {
         router.replace("/login");
         return;
@@ -47,7 +50,9 @@ export default function HomePage() {
             <span>Gym Tracker</span>
           </div>
           <div className="flex items-center gap-3">
-            <span className="text-xs text-neutral-400 hidden sm:inline">{userEmail}</span>
+            <span className="text-xs text-neutral-400 hidden sm:inline">
+              {userEmail}
+            </span>
             <button
               onClick={handleLogout}
               className="flex items-center gap-1.5 text-xs text-neutral-300 hover:text-red-400 transition"
@@ -86,11 +91,8 @@ export default function HomePage() {
           </button>
         </div>
 
-        {/* Contenido temporal de cada tab */}
         {activeTab === "routines" ? (
-          <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-6 text-sm text-neutral-400">
-            Aquí va el módulo de Rutinas (crear rutinas, agregar series en kg y reps, temporizador e historial anterior).
-          </div>
+          <RoutinesModule />
         ) : (
           <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-6 text-sm text-neutral-400">
             Aquí va el Log Diario (comidas: calorías, proteína, carbs; agua; pasos; horas de sueño y metas).

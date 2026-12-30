@@ -12,24 +12,58 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
+    setMessage(null);
 
-    const { error: authError } = isRegister
-      ? await supabase.auth.signUp({ email, password })
-      : await supabase.auth.signInWithPassword({ email, password });
+    try {
+      if (isRegister) {
+        const { data, error: authError } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            emailRedirectTo: `${window.location.origin}/`,
+          },
+        });
 
-    if (authError) {
-      setError(authError.message);
+        if (authError) {
+          setError(authError.message);
+          return;
+        }
+
+        // Si Supabase pide confirmar correo, data.session viene en null
+        if (data.user && !data.session) {
+          setMessage(
+            "Cuenta creada. Te enviamos un correo de verificación; revisa tu bandeja de entrada (o spam) antes de iniciar sesión."
+          );
+          setPassword("");
+          return;
+        }
+
+        router.replace("/");
+        router.refresh();
+        return;
+      }
+
+      const { error: authError } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+
+      if (authError) {
+        setError(authError.message);
+        return;
+      }
+
+      router.replace("/");
+      router.refresh();
+    } finally {
       setLoading(false);
-      return;
     }
-
-    router.push("/");
-    router.refresh();
   };
 
   return (
@@ -41,7 +75,9 @@ export default function LoginPage() {
           </div>
           <h1 className="text-xl font-bold tracking-tight">Gym Tracker</h1>
           <p className="text-sm text-neutral-400 mt-1">
-            {isRegister ? "Crea tu cuenta para empezar" : "Inicia sesión para continuar"}
+            {isRegister
+              ? "Crea tu cuenta para empezar"
+              : "Inicia sesión para continuar"}
           </p>
         </div>
 
@@ -81,6 +117,12 @@ export default function LoginPage() {
             </p>
           )}
 
+          {message && (
+            <p className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-2.5">
+              {message}
+            </p>
+          )}
+
           <button
             type="submit"
             disabled={loading}
@@ -95,6 +137,7 @@ export default function LoginPage() {
           onClick={() => {
             setIsRegister(!isRegister);
             setError(null);
+            setMessage(null);
           }}
           className="w-full text-center text-xs text-neutral-400 hover:text-neutral-200 mt-4"
         >

@@ -12,25 +12,64 @@ export default function HomePage() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"routines" | "daily">("routines");
   const [checking, setChecking] = useState(true);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
+    let mounted = true;
+
     const checkUser = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) {
-        router.replace("/login");
-        return;
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!mounted) return;
+
+        if (!session) {
+          setChecking(false);
+          router.replace("/login");
+          return;
+        }
+
+        setUserEmail(session.user.email ?? null);
+      } finally {
+        if (mounted) setChecking(false);
       }
-      setUserEmail(session.user.email ?? null);
-      setChecking(false);
     };
+
     checkUser();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      if (!session) {
+        setUserEmail(null);
+        router.replace("/login");
+        router.refresh();
+      } else {
+        setUserEmail(session.user.email ?? null);
+        setChecking(false);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
   }, [router]);
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
-    router.replace("/login");
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await supabase.auth.signOut();
+    } finally {
+      setUserEmail(null);
+      setLoggingOut(false);
+      router.replace("/login");
+      router.refresh();
+    }
   };
 
   if (checking) {
@@ -56,10 +95,11 @@ export default function HomePage() {
             </span>
             <button
               onClick={handleLogout}
-              className="flex items-center gap-1.5 text-xs text-neutral-300 hover:text-red-400 transition"
+              disabled={loggingOut}
+              className="flex items-center gap-1.5 text-xs text-neutral-300 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed transition"
             >
               <LogOut className="w-4 h-4" />
-              Salir
+              {loggingOut ? "Saliendo..." : "Salir"}
             </button>
           </div>
         </div>

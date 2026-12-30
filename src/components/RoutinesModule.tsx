@@ -1,78 +1,177 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import {
-  ALL_MUSCLE_GROUPS,
-  MUSCLE_GROUPS,
-  type MuscleGroup,
-} from "@/lib/exercises";
-import {
+  Dumbbell,
   Plus,
   Trash2,
-  Play,
-  Pause,
-  Square,
+  ChevronLeft,
   Timer,
+  Play,
+  RotateCcw,
   History,
   Check,
-  ChevronRight,
   ChevronDown,
-  ArrowLeft,
-  Save,
 } from "lucide-react";
+
+type MuscleGroup =
+  | "Pecho"
+  | "Espalda"
+  | "Hombros"
+  | "Bíceps"
+  | "Tríceps"
+  | "Cuádriceps"
+  | "Isquios"
+  | "Glúteos"
+  | "Pantorrillas"
+  | "Core";
+
+const ALL_MUSCLE_GROUPS: MuscleGroup[] = [
+  "Pecho",
+  "Espalda",
+  "Hombros",
+  "Bíceps",
+  "Tríceps",
+  "Cuádriceps",
+  "Isquios",
+  "Glúteos",
+  "Pantorrillas",
+  "Core",
+];
+
+const EXERCISE_CATALOG: Record<MuscleGroup, string[]> = {
+  Pecho: [
+    "Press banca con barra",
+    "Press inclinado con mancuernas",
+    "Press plano con mancuernas",
+    "Aperturas en polea",
+    "Fondos en paralelas",
+    "Press en máquina",
+  ],
+  Espalda: [
+    "Dominadas",
+    "Jalón al pecho",
+    "Remo con barra",
+    "Remo en polea baja",
+    "Remo con mancuerna a una mano",
+    "Face pull",
+  ],
+  Hombros: [
+    "Press militar con barra",
+    "Press hombro con mancuernas",
+    "Elevaciones laterales",
+    "Elevaciones frontales",
+    "Pájaros (deltoide posterior)",
+  ],
+  Bíceps: [
+    "Curl con barra",
+    "Curl alterno con mancuernas",
+    "Curl martillo",
+    "Curl en polea",
+    "Curl predicador",
+  ],
+  Tríceps: [
+    "Extensión en polea con cuerda",
+    "Press francés",
+    "Fondos en banco",
+    "Extensión tras nuca con mancuerna",
+  ],
+  Cuádriceps: [
+    "Sentadilla libre",
+    "Prensa de piernas",
+    "Extensión de cuádriceps",
+    "Sentadilla búlgara",
+    "Zancadas",
+  ],
+  Isquios: [
+    "Peso muerto rumano",
+    "Curl femoral tumbado",
+    "Curl femoral sentado",
+    "Buenos días",
+  ],
+  Glúteos: [
+    "Hip thrust",
+    "Puente de glúteo",
+    "Patada en polea",
+    "Abducción en máquina",
+  ],
+  Pantorrillas: [
+    "Elevación de talones de pie",
+    "Elevación de talones sentado",
+  ],
+  Core: [
+    "Plancha",
+    "Crunch en polea",
+    "Elevación de piernas colgado",
+    "Rueda abdominal",
+  ],
+};
 
 type Routine = {
   id: string;
   name: string;
   exercises: string[];
+  muscle_groups: MuscleGroup[];
 };
 
-type LocalSet = {
-  tempId: string;
+type SetEntry = {
+  id: string;
   exercise_name: string;
-  set_number: number;
-  weight_kg: number;
+  weight: number;
   reps: number;
+  created_at: string;
 };
 
-type LastPerformance = {
-  [exerciseName: string]: { weight_kg: number; reps: number }[];
+type WorkoutHistoryItem = {
+  id: string;
+  created_at: string;
+  sets: SetEntry[];
 };
 
-type WorkoutStatus = "idle" | "running" | "paused";
-
-const DRAFT_STORAGE_KEY = "gymtracker_active_draft_v1";
-const MUSCLES_STORAGE_PREFIX = "gymtracker_muscles_v1_";
+const REST_OPTIONS = [
+  { label: "30s", sec: 30 },
+  { label: "1m", sec: 60 },
+  { label: "1m 30s", sec: 90 },
+  { label: "2m", sec: 120 },
+  { label: "3m", sec: 180 },
+  { label: "5m", sec: 300 },
+];
 
 export default function RoutinesModule() {
   const [userId, setUserId] = useState<string | null>(null);
-  const [routines, setRoutines] = useState<Routine[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  // Lista de rutinas
+  const [routines, setRoutines] = useState<Routine[]>([]);
   const [newRoutineName, setNewRoutineName] = useState("");
+
+  // Rutina activa / sesión
   const [activeRoutine, setActiveRoutine] = useState<Routine | null>(null);
-  const [lastPerf, setLastPerf] = useState<LastPerformance>({});
+  const [activeLogId, setActiveLogId] = useState<string | null>(null);
+  const [sessionSets, setSessionSets] = useState<SetEntry[]>([]);
 
-  const [workoutStatus, setWorkoutStatus] = useState<WorkoutStatus>("idle");
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [sessionSets, setSessionSets] = useState<LocalSet[]>([]);
-
-  const [draftWeight, setDraftWeight] = useState<{ [ex: string]: string }>({});
-  const [draftReps, setDraftReps] = useState<{ [ex: string]: string }>({});
-
-  const [restSeconds, setRestSeconds] = useState<number>(90);
-  const [restLeft, setRestLeft] = useState<number>(0);
-  const [restRunning, setRestRunning] = useState(false);
-  const restRef = useRef<NodeJS.Timeout | null>(null);
-
-  const [muscleDropdownOpen, setMuscleDropdownOpen] = useState(false);
+  // Grupos musculares y ejercicios
   const [selectedMuscles, setSelectedMuscles] = useState<MuscleGroup[]>([]);
+  const [showMuscleDropdown, setShowMuscleDropdown] = useState(false);
   const [selectedExercise, setSelectedExercise] = useState("");
   const [customExercise, setCustomExercise] = useState("");
+
+  // Registro de serie
+  const [weight, setWeight] = useState("");
+  const [reps, setReps] = useState("");
+
+  // Historial de la rutina
+  const [showHistory, setShowHistory] = useState(false);
+  const [history, setHistory] = useState<WorkoutHistoryItem[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  // Temporizador manual de descanso
+  const [restDuration, setRestDuration] = useState(90);
+  const [restLeft, setRestLeft] = useState(0);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     const init = async () => {
@@ -87,60 +186,47 @@ export default function RoutinesModule() {
     init();
   }, []);
 
+  // Control del temporizador
   useEffect(() => {
-    if (workoutStatus !== "running") return;
-    const id = setInterval(() => {
-      setElapsedSeconds((prev) => prev + 1);
-    }, 1000);
-    return () => clearInterval(id);
-  }, [workoutStatus]);
-
-  useEffect(() => {
-    if (!activeRoutine || workoutStatus === "idle") return;
-    localStorage.setItem(
-      DRAFT_STORAGE_KEY,
-      JSON.stringify({
-        routineId: activeRoutine.id,
-        elapsedSeconds,
-        sessionSets,
-      })
-    );
-  }, [activeRoutine, workoutStatus, elapsedSeconds, sessionSets]);
-
-  // Guardar grupos musculares preseleccionados por rutina
-  useEffect(() => {
-    if (!activeRoutine) return;
-    localStorage.setItem(
-      `${MUSCLES_STORAGE_PREFIX}${activeRoutine.id}`,
-      JSON.stringify(selectedMuscles)
-    );
-  }, [activeRoutine, selectedMuscles]);
-
-  useEffect(() => {
-    if (restRunning && restLeft > 0) {
-      restRef.current = setTimeout(() => {
-        setRestLeft((prev) => prev - 1);
-      }, 1000);
-    } else if (restLeft === 0 && restRunning) {
-      setRestRunning(false);
+    if (!timerRunning) {
+      if (timerRef.current) clearInterval(timerRef.current);
+      return;
     }
+    timerRef.current = setInterval(() => {
+      setRestLeft((prev) => {
+        if (prev <= 1) {
+          setTimerRunning(false);
+          if (timerRef.current) clearInterval(timerRef.current);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
     return () => {
-      if (restRef.current) clearTimeout(restRef.current);
+      if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [restRunning, restLeft]);
+  }, [timerRunning]);
+
+  const startTimer = () => {
+    setRestLeft(restDuration);
+    setTimerRunning(true);
+  };
+
+  const resetTimer = () => {
+    setTimerRunning(false);
+    setRestLeft(0);
+  };
 
   const formatTime = (sec: number) => {
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
+    const m = Math.floor(sec / 60);
     const s = sec % 60;
-    const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
-    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+    return `${m}:${String(s).padStart(2, "0")}`;
   };
 
   const fetchRoutines = async (uid: string) => {
     const { data, error: err } = await supabase
       .from("routines")
-      .select("id, name, exercises")
+      .select("id, name, exercises, muscle_groups")
       .eq("user_id", uid)
       .order("created_at", { ascending: false });
 
@@ -153,18 +239,30 @@ export default function RoutinesModule() {
         id: r.id,
         name: r.name,
         exercises: Array.isArray(r.exercises) ? r.exercises : [],
+        muscle_groups: Array.isArray(r.muscle_groups)
+          ? r.muscle_groups.filter((g: string): g is MuscleGroup =>
+              ALL_MUSCLE_GROUPS.includes(g as MuscleGroup)
+            )
+          : [],
       }))
     );
   };
 
   const handleCreateRoutine = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newRoutineName.trim() || !userId) return;
+    if (!userId || !newRoutineName.trim()) return;
     setError(null);
 
     const { data, error: err } = await supabase
       .from("routines")
-      .insert([{ user_id: userId, name: newRoutineName.trim(), exercises: [] }])
+      .insert([
+        {
+          user_id: userId,
+          name: newRoutineName.trim(),
+          exercises: [],
+          muscle_groups: [],
+        },
+      ])
       .select()
       .single();
 
@@ -172,284 +270,212 @@ export default function RoutinesModule() {
       setError(`Error creando rutina: ${err.message}`);
       return;
     }
+
     setRoutines([
-      { id: data.id, name: data.name, exercises: data.exercises || [] },
+      {
+        id: data.id,
+        name: data.name,
+        exercises: data.exercises || [],
+        muscle_groups: Array.isArray(data.muscle_groups)
+          ? data.muscle_groups
+          : [],
+      },
       ...routines,
     ]);
     setNewRoutineName("");
   };
 
   const handleDeleteRoutine = async (routineId: string) => {
+    setError(null);
     const { error: err } = await supabase
       .from("routines")
       .delete()
       .eq("id", routineId);
+
     if (err) {
       setError(`Error eliminando rutina: ${err.message}`);
       return;
     }
-    localStorage.removeItem(`${MUSCLES_STORAGE_PREFIX}${routineId}`);
-    setRoutines(routines.filter((r) => r.id !== routineId));
+    setRoutines((prev) => prev.filter((r) => r.id !== routineId));
   };
 
   const openRoutine = async (routine: Routine) => {
+    if (!userId) return;
     setError(null);
-    setSuccessMsg(null);
-    setLastPerf({});
-    setWorkoutStatus("idle");
-    setElapsedSeconds(0);
-    setSessionSets([]);
+    setSelectedMuscles(routine.muscle_groups || []);
+    setShowMuscleDropdown(false);
+    setShowHistory(false);
     setSelectedExercise("");
-
-    // Cargar grupos musculares guardados ANTES de setActiveRoutine para evitar sobrescribirlos
-    let restoredMuscles: MuscleGroup[] = [];
-    try {
-      const savedMuscles = localStorage.getItem(
-        `${MUSCLES_STORAGE_PREFIX}${routine.id}`
-      );
-      if (savedMuscles) {
-        const parsed = JSON.parse(savedMuscles);
-        if (Array.isArray(parsed)) {
-          restoredMuscles = parsed.filter((g): g is MuscleGroup =>
-            ALL_MUSCLE_GROUPS.includes(g)
-          );
-        }
-      }
-    } catch {
-      restoredMuscles = [];
-    }
-
-    setSelectedMuscles(restoredMuscles);
     setActiveRoutine(routine);
 
-    const rawDraft = localStorage.getItem(DRAFT_STORAGE_KEY);
-    if (rawDraft) {
-      try {
-        const draft = JSON.parse(rawDraft);
-        if (draft.routineId === routine.id && Array.isArray(draft.sessionSets)) {
-          setElapsedSeconds(draft.elapsedSeconds || 0);
-          setSessionSets(draft.sessionSets);
-          setWorkoutStatus("paused");
-        }
-      } catch {
-        // Ignorar borrador corrupto
-      }
-    }
-
-    if (!userId) return;
-
-    const { data: logs, error: logsErr } = await supabase
-      .from("workout_logs")
-      .select("id, created_at")
-      .eq("user_id", userId)
-      .eq("routine_id", routine.id)
-      .order("created_at", { ascending: false })
-      .limit(10);
-
-    if (logsErr) {
-      setError(`Error cargando historial de sesiones: ${logsErr.message}`);
-      return;
-    }
-
-    if (logs && logs.length > 0) {
-      const logIds = logs.map((l) => l.id);
-      const { data: sets, error: setsErr } = await supabase
-        .from("workout_sets")
-        .select("workout_log_id, exercise_name, weight_kg, reps, set_number")
-        .in("workout_log_id", logIds)
-        .order("set_number", { ascending: true });
-
-      if (setsErr) {
-        setError(`Error cargando series anteriores: ${setsErr.message}`);
-        return;
-      }
-
-      if (sets && sets.length > 0) {
-        const grouped: LastPerformance = {};
-        const pickedLogByExercise: { [ex: string]: string } = {};
-
-        for (const log of logs) {
-          const logSets = sets.filter((s) => s.workout_log_id === log.id);
-          for (const s of logSets) {
-            if (!pickedLogByExercise[s.exercise_name]) {
-              pickedLogByExercise[s.exercise_name] = log.id;
-              grouped[s.exercise_name] = [];
-            }
-            if (pickedLogByExercise[s.exercise_name] === log.id) {
-              grouped[s.exercise_name].push({
-                weight_kg: Number(s.weight_kg),
-                reps: Number(s.reps),
-              });
-            }
-          }
-        }
-        setLastPerf(grouped);
-      }
-    }
-  };
-
-  const toggleMuscleGroup = (group: MuscleGroup) => {
-    setSelectedMuscles((prev) =>
-      prev.includes(group)
-        ? prev.filter((g) => g !== group)
-        : [...prev, group]
-    );
-    setSelectedExercise("");
-  };
-
-  const filteredExercises = selectedMuscles.flatMap((group) =>
-    MUSCLE_GROUPS[group].map((ex) => ({ group, name: ex }))
-  );
-
-  const handleAddExercise = async (nameToAdd: string) => {
-    const trimmed = nameToAdd.trim();
-    if (!trimmed || !activeRoutine) return;
-    if (activeRoutine.exercises.includes(trimmed)) {
-      setError("Ese ejercicio ya está en esta rutina.");
-      return;
-    }
-    setError(null);
-
-    const updatedExercises = [...activeRoutine.exercises, trimmed];
-    const { error: err } = await supabase
-      .from("routines")
-      .update({ exercises: updatedExercises })
-      .eq("id", activeRoutine.id);
-
-    if (err) {
-      setError(`Error agregando ejercicio: ${err.message}`);
-      return;
-    }
-
-    const updated = { ...activeRoutine, exercises: updatedExercises };
-    setActiveRoutine(updated);
-    setRoutines(routines.map((r) => (r.id === updated.id ? updated : r)));
-    setSelectedExercise("");
-    setCustomExercise("");
-  };
-
-  const handleRemoveExercise = async (exerciseName: string) => {
-    if (!activeRoutine) return;
-    const updatedExercises = activeRoutine.exercises.filter(
-      (e) => e !== exerciseName
-    );
-    const { error: err } = await supabase
-      .from("routines")
-      .update({ exercises: updatedExercises })
-      .eq("id", activeRoutine.id);
-
-    if (err) {
-      setError(`Error eliminando ejercicio: ${err.message}`);
-      return;
-    }
-
-    const updated = { ...activeRoutine, exercises: updatedExercises };
-    setActiveRoutine(updated);
-    setRoutines(routines.map((r) => (r.id === updated.id ? updated : r)));
-  };
-
-  const handleAddLocalSet = (exerciseName: string) => {
-    if (workoutStatus === "idle") {
-      setError("Presiona 'Iniciar entreno' antes de registrar series.");
-      return;
-    }
-    const w = parseFloat(draftWeight[exerciseName] || "");
-    const r = parseInt(draftReps[exerciseName] || "", 10);
-    if (isNaN(w) || isNaN(r) || w < 0 || r <= 0) {
-      setError("Ingresa un peso (kg) y repeticiones válidas.");
-      return;
-    }
-    setError(null);
-
-    const nextSetNum =
-      sessionSets.filter((s) => s.exercise_name === exerciseName).length + 1;
-
-    setSessionSets((prev) => [
-      ...prev,
-      {
-        tempId: `${Date.now()}-${Math.random()}`,
-        exercise_name: exerciseName,
-        set_number: nextSetNum,
-        weight_kg: w,
-        reps: r,
-      },
-    ]);
-  };
-
-  const handleDeleteLocalSet = (tempId: string) => {
-    setSessionSets((prev) => prev.filter((s) => s.tempId !== tempId));
-  };
-
-  const handleFinishWorkout = async () => {
-    if (!userId || !activeRoutine) return;
-    if (sessionSets.length === 0) {
-      setError("No hay series registradas para guardar.");
-      return;
-    }
-
-    setSaving(true);
-    setError(null);
-
-    const { data: logData, error: logErr } = await supabase
+    // Crear un nuevo workout_log para esta sesión
+    const { data, error: err } = await supabase
       .from("workout_logs")
       .insert([
         {
           user_id: userId,
-          routine_id: activeRoutine.id,
-          routine_name: activeRoutine.name,
+          routine_id: routine.id,
         },
       ])
-      .select("id")
+      .select()
       .single();
 
-    if (logErr) {
-      setError(`Error creando el registro de entreno: ${logErr.message}`);
-      setSaving(false);
+    if (err) {
+      setError(`Error iniciando sesión: ${err.message}`);
       return;
     }
-
-    const setsPayload = sessionSets.map((s) => ({
-      user_id: userId,
-      workout_log_id: logData.id,
-      exercise_name: s.exercise_name,
-      set_number: s.set_number,
-      weight_kg: s.weight_kg,
-      reps: s.reps,
-    }));
-
-    const { error: setsErr } = await supabase
-      .from("workout_sets")
-      .insert(setsPayload);
-
-    if (setsErr) {
-      setError(`Error guardando las series: ${setsErr.message}`);
-      setSaving(false);
-      return;
-    }
-
-    localStorage.removeItem(DRAFT_STORAGE_KEY);
-    setWorkoutStatus("idle");
-    setRestRunning(false);
-    setRestLeft(0);
-    setSaving(false);
-    setSuccessMsg(
-      `Entreno guardado (${sessionSets.length} series en ${formatTime(
-        elapsedSeconds
-      )}).`
-    );
+    setActiveLogId(data.id);
     setSessionSets([]);
-    setElapsedSeconds(0);
+  };
 
-    const updatedLast: LastPerformance = { ...lastPerf };
-    const groupedNew: LastPerformance = {};
-    for (const s of setsPayload) {
-      if (!groupedNew[s.exercise_name]) groupedNew[s.exercise_name] = [];
-      groupedNew[s.exercise_name].push({
-        weight_kg: s.weight_kg,
-        reps: s.reps,
-      });
+  const toggleMuscleGroup = async (group: MuscleGroup) => {
+    const next = selectedMuscles.includes(group)
+      ? selectedMuscles.filter((g) => g !== group)
+      : [...selectedMuscles, group];
+
+    setSelectedMuscles(next);
+    setSelectedExercise("");
+
+    if (!activeRoutine) return;
+
+    const { error: err } = await supabase
+      .from("routines")
+      .update({ muscle_groups: next })
+      .eq("id", activeRoutine.id);
+
+    if (err) {
+      setError(`Error guardando grupos musculares: ${err.message}`);
+      return;
     }
-    setLastPerf({ ...updatedLast, ...groupedNew });
+
+    const updated = { ...activeRoutine, muscle_groups: next };
+    setActiveRoutine(updated);
+    setRoutines((prev) =>
+      prev.map((r) => (r.id === updated.id ? updated : r))
+    );
+  };
+
+  const availableExercises = Array.from(
+    new Set([
+      ...(activeRoutine?.exercises || []),
+      ...selectedMuscles.flatMap((g) => EXERCISE_CATALOG[g] || []),
+    ])
+  );
+
+  const handleAddSet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeLogId || !activeRoutine) return;
+
+    const exerciseName = customExercise.trim() || selectedExercise;
+    if (!exerciseName) {
+      setError("Selecciona o escribe un ejercicio.");
+      return;
+    }
+
+    const w = Number(weight);
+    const r = Number(reps);
+    if (!Number.isFinite(w) || !Number.isFinite(r) || r <= 0) {
+      setError("Ingresa peso y repeticiones válidas.");
+      return;
+    }
+
+    setError(null);
+
+    const { data, error: err } = await supabase
+      .from("workout_sets")
+      .insert([
+        {
+          workout_log_id: activeLogId,
+          exercise_name: exerciseName,
+          weight: w,
+          reps: r,
+        },
+      ])
+      .select()
+      .single();
+
+    if (err) {
+      setError(`Error guardando serie: ${err.message}`);
+      return;
+    }
+
+    setSessionSets((prev) => [
+      ...prev,
+      {
+        id: data.id,
+        exercise_name: data.exercise_name,
+        weight: Number(data.weight),
+        reps: Number(data.reps),
+        created_at: data.created_at,
+      },
+    ]);
+
+    // Guardar ejercicio personalizado en la rutina si no existía
+    if (
+      customExercise.trim() &&
+      !activeRoutine.exercises.includes(customExercise.trim())
+    ) {
+      const nextExercises = [...activeRoutine.exercises, customExercise.trim()];
+      await supabase
+        .from("routines")
+        .update({ exercises: nextExercises })
+        .eq("id", activeRoutine.id);
+      const updated = { ...activeRoutine, exercises: nextExercises };
+      setActiveRoutine(updated);
+      setRoutines((prev) =>
+        prev.map((rt) => (rt.id === updated.id ? updated : rt))
+      );
+      setSelectedExercise(customExercise.trim());
+      setCustomExercise("");
+    }
+
+    setReps("");
+  };
+
+  const handleDeleteSet = async (setId: string) => {
+    const { error: err } = await supabase
+      .from("workout_sets")
+      .delete()
+      .eq("id", setId);
+    if (err) {
+      setError(`Error eliminando serie: ${err.message}`);
+      return;
+    }
+    setSessionSets((prev) => prev.filter((s) => s.id !== setId));
+  };
+
+  const loadHistory = async () => {
+    if (!activeRoutine || !userId) return;
+    setShowHistory((v) => !v);
+    if (showHistory) return;
+
+    setLoadingHistory(true);
+    setError(null);
+
+    const { data: logs, error: err } = await supabase
+      .from("workout_logs")
+      .select("id, created_at, workout_sets(id, exercise_name, weight, reps, created_at)")
+      .eq("user_id", userId)
+      .eq("routine_id", activeRoutine.id)
+      .order("created_at", { ascending: false })
+      .limit(10);
+
+    setLoadingHistory(false);
+
+    if (err) {
+      setError(`Error cargando historial: ${err.message}`);
+      return;
+    }
+
+    const parsed: WorkoutHistoryItem[] = (logs || [])
+      .map((l) => ({
+        id: l.id,
+        created_at: l.created_at,
+        sets: Array.isArray(l.workout_sets) ? l.workout_sets : [],
+      }))
+      .filter((l) => l.sets.length > 0);
+
+    setHistory(parsed);
   };
 
   if (loading) {
@@ -460,364 +486,283 @@ export default function RoutinesModule() {
     );
   }
 
+  // Vista dentro de una rutina activa
   if (activeRoutine) {
     return (
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
+        {/* Cabecera */}
+        <div className="flex items-center justify-between gap-2">
           <button
+            type="button"
             onClick={() => {
+              resetTimer();
               setActiveRoutine(null);
-              setRestRunning(false);
+              setActiveLogId(null);
             }}
-            className="flex items-center gap-1.5 text-sm text-neutral-400 hover:text-neutral-100 transition"
+            className="flex items-center gap-1.5 text-xs text-neutral-300 hover:text-white transition"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ChevronLeft className="w-4 h-4" />
             Volver a rutinas
           </button>
-          <span
-            className={`text-xs font-medium ${
-              workoutStatus === "running"
-                ? "text-emerald-400"
-                : workoutStatus === "paused"
-                ? "text-amber-400"
-                : "text-neutral-400"
-            }`}
+
+          <button
+            type="button"
+            onClick={loadHistory}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-neutral-600 text-xs transition"
           >
-            {workoutStatus === "running"
-              ? "Entrenando"
-              : workoutStatus === "paused"
-              ? "Pausado (borrador local)"
-              : "Listo para iniciar"}
-          </span>
+            <History className="w-3.5 h-3.5 text-emerald-400" />
+            {showHistory ? "Ocultar historial" : "Ver historial"}
+          </button>
         </div>
 
-        <h2 className="text-xl font-bold">{activeRoutine.name}</h2>
+        <h2 className="text-lg font-bold flex items-center gap-2">
+          <Dumbbell className="w-5 h-5 text-emerald-400" />
+          {activeRoutine.name}
+        </h2>
 
         {error && (
           <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg p-3">
             {error}
           </p>
         )}
-        {successMsg && (
-          <p className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-3">
-            {successMsg}
-          </p>
-        )}
 
-        <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs text-neutral-400">Duración de sesión</p>
-            <p className="text-2xl font-mono font-bold">
-              {formatTime(elapsedSeconds)}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {workoutStatus === "idle" && (
-              <button
-                onClick={() => {
-                  setSuccessMsg(null);
-                  setError(null);
-                  setWorkoutStatus("running");
-                }}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 text-sm font-semibold transition"
-              >
-                <Play className="w-4 h-4" />
-                Iniciar entreno
-              </button>
-            )}
-
-            {workoutStatus === "running" && (
-              <button
-                onClick={() => setWorkoutStatus("paused")}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-sm font-medium transition"
-              >
-                <Pause className="w-4 h-4" />
-                Pausar
-              </button>
-            )}
-
-            {workoutStatus === "paused" && (
-              <button
-                onClick={() => setWorkoutStatus("running")}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 text-sm font-semibold transition"
-              >
-                <Play className="w-4 h-4" />
-                Reanudar
-              </button>
-            )}
-
-            {workoutStatus !== "idle" && (
-              <button
-                onClick={handleFinishWorkout}
-                disabled={saving}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-400 disabled:opacity-50 text-neutral-950 text-sm font-semibold transition"
-              >
-                <Save className="w-4 h-4" />
-                {saving ? "Guardando..." : "Terminar entreno"}
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Timer className="w-4 h-4 text-emerald-400" />
-            <span className="text-xs text-neutral-400">Descanso:</span>
-            <span className="text-sm font-mono font-bold">
-              {restRunning ? formatTime(restLeft) : formatTime(restSeconds)}
+        {/* Temporizador manual de descanso */}
+        <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold flex items-center gap-1.5">
+              <Timer className="w-4 h-4 text-emerald-400" />
+              Temporizador de descanso
+            </span>
+            <span className="font-mono text-lg font-bold text-emerald-400">
+              {timerRunning || restLeft > 0
+                ? formatTime(restLeft)
+                : formatTime(restDuration)}
             </span>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
+            {REST_OPTIONS.map((opt) => (
+              <button
+                key={opt.sec}
+                type="button"
+                onClick={() => {
+                  setRestDuration(opt.sec);
+                  if (!timerRunning) setRestLeft(0);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                  restDuration === opt.sec
+                    ? "bg-emerald-500/20 border-emerald-500 text-emerald-300"
+                    : "bg-neutral-950 border-neutral-800 text-neutral-400 hover:border-neutral-700"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => {
-                if (restRunning) {
-                  setRestLeft((prev) => Math.max(0, prev - 30));
-                } else {
-                  setRestSeconds((prev) => Math.max(30, prev - 30));
-                }
-              }}
-              disabled={!restRunning && restSeconds <= 30}
-              className="px-2.5 py-1 rounded-lg text-xs border bg-neutral-950 text-neutral-300 border-neutral-800 hover:border-neutral-600 disabled:opacity-40"
-              title="Restar 30 segundos"
+              onClick={startTimer}
+              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 text-xs font-semibold transition"
             >
-              -30s
+              <Play className="w-3.5 h-3.5" />
+              Iniciar descanso
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (restRunning) {
-                  setRestLeft((prev) => Math.min(300, prev + 30));
-                } else {
-                  setRestSeconds((prev) => Math.min(300, prev + 30));
-                }
-              }}
-              disabled={restRunning ? restLeft >= 300 : restSeconds >= 300}
-              className="px-2.5 py-1 rounded-lg text-xs border bg-neutral-950 text-neutral-300 border-neutral-800 hover:border-neutral-600 disabled:opacity-40"
-              title="Sumar 30 segundos"
+              onClick={resetTimer}
+              className="px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 hover:border-neutral-600 text-xs text-neutral-300 transition"
+              title="Reiniciar"
             >
-              +30s
+              <RotateCcw className="w-3.5 h-3.5" />
             </button>
-            {restRunning ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setRestRunning(false);
-                  setRestLeft(0);
-                }}
-                className="p-1.5 rounded-lg bg-red-500/10 text-red-400"
-                title="Detener"
-              >
-                <Square className="w-3.5 h-3.5" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setRestLeft(restSeconds);
-                  setRestRunning(true);
-                }}
-                className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400"
-                title="Iniciar descanso"
-              >
-                <Play className="w-3.5 h-3.5" />
-              </button>
-            )}
           </div>
         </div>
 
-        <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3">
-          <p className="text-xs font-medium text-neutral-300">
-            Agregar ejercicio a la rutina
-          </p>
+        {/* Selector desplegable de grupos musculares (sincronizado en Supabase) */}
+        <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-2">
+          <button
+            type="button"
+            onClick={() => setShowMuscleDropdown((v) => !v)}
+            className="w-full flex items-center justify-between text-xs font-semibold"
+          >
+            <span>
+              Grupos musculares ({selectedMuscles.length} seleccionados)
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-neutral-400 transition-transform ${
+                showMuscleDropdown ? "rotate-180" : ""
+              }`}
+            />
+          </button>
 
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setMuscleDropdownOpen((v) => !v)}
-              className="w-full flex items-center justify-between rounded-xl bg-neutral-950 border border-neutral-800 px-3.5 py-2.5 text-sm text-left hover:border-neutral-600 transition"
-            >
-              <span className="truncate text-neutral-200">
-                {selectedMuscles.length === 0
-                  ? "Selecciona grupos musculares..."
-                  : selectedMuscles.join(", ")}
-              </span>
-              <ChevronDown className="w-4 h-4 text-neutral-400 shrink-0 ml-2" />
-            </button>
-
-            {muscleDropdownOpen && (
-              <div className="mt-1.5 grid grid-cols-2 sm:grid-cols-3 gap-1.5 bg-neutral-950 border border-neutral-800 rounded-xl p-2.5">
-                {ALL_MUSCLE_GROUPS.map((group) => {
-                  const checked = selectedMuscles.includes(group);
-                  return (
-                    <label
-                      key={group}
-                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer border transition ${
+          {showMuscleDropdown && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 pt-2">
+              {ALL_MUSCLE_GROUPS.map((group) => {
+                const checked = selectedMuscles.includes(group);
+                return (
+                  <button
+                    key={group}
+                    type="button"
+                    onClick={() => toggleMuscleGroup(group)}
+                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs border text-left transition ${
+                      checked
+                        ? "bg-emerald-500/15 border-emerald-500 text-emerald-300"
+                        : "bg-neutral-950 border-neutral-800 text-neutral-400 hover:border-neutral-700"
+                    }`}
+                  >
+                    <span
+                      className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
                         checked
-                          ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-                          : "border-transparent hover:bg-neutral-900 text-neutral-300"
+                          ? "bg-emerald-500 border-emerald-500 text-neutral-950"
+                          : "border-neutral-600"
                       }`}
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleMuscleGroup(group)}
-                        className="accent-emerald-500"
-                      />
-                      {group}
-                    </label>
-                  );
-                })}
+                      {checked && <Check className="w-2.5 h-2.5" />}
+                    </span>
+                    {group}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Registrar serie */}
+        <form
+          onSubmit={handleAddSet}
+          className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3"
+        >
+          <h3 className="text-sm font-semibold">Registrar serie</h3>
+
+          <div className="space-y-2">
+            <select
+              value={selectedExercise}
+              onChange={(e) => {
+                setSelectedExercise(e.target.value);
+                if (e.target.value) setCustomExercise("");
+              }}
+              className="w-full rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+            >
+              <option value="">Selecciona un ejercicio...</option>
+              {availableExercises.map((ex) => (
+                <option key={ex} value={ex}>
+                  {ex}
+                </option>
+              ))}
+            </select>
+
+            <input
+              type="text"
+              placeholder="O escribe un ejercicio nuevo..."
+              value={customExercise}
+              onChange={(e) => {
+                setCustomExercise(e.target.value);
+                if (e.target.value) setSelectedExercise("");
+              }}
+              className="w-full rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="number"
+              step="0.5"
+              placeholder="Peso (kg)"
+              value={weight}
+              onChange={(e) => setWeight(e.target.value)}
+              className="rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+            />
+            <input
+              type="number"
+              placeholder="Reps"
+              value={reps}
+              onChange={(e) => setReps(e.target.value)}
+              className="rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <button
+            type="submit"
+            className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-semibold text-sm transition"
+          >
+            <Plus className="w-4 h-4" />
+            Agregar serie
+          </button>
+        </form>
+
+        {/* Series de la sesión actual */}
+        <div className="space-y-2">
+          <h3 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider">
+            Series de hoy ({sessionSets.length})
+          </h3>
+          {sessionSets.length === 0 ? (
+            <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 text-center text-xs text-neutral-400">
+              Aún no has registrado series en esta sesión.
+            </div>
+          ) : (
+            sessionSets.map((s) => (
+              <div
+                key={s.id}
+                className="bg-neutral-900 border border-neutral-800 rounded-2xl px-4 py-3 flex items-center justify-between gap-2"
+              >
+                <div>
+                  <p className="text-sm font-medium">{s.exercise_name}</p>
+                  <p className="text-xs text-emerald-400 font-mono">
+                    {s.weight} kg × {s.reps} reps
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteSet(s.id)}
+                  className="p-1.5 text-neutral-500 hover:text-red-400 transition"
+                  title="Eliminar serie"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Historial */}
+        {showHistory && (
+          <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3">
+            <h3 className="text-sm font-semibold">Historial reciente</h3>
+            {loadingHistory ? (
+              <p className="text-xs text-neutral-400">Cargando historial...</p>
+            ) : history.length === 0 ? (
+              <p className="text-xs text-neutral-400">
+                No hay sesiones previas con series registradas.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {history.map((item) => (
+                  <div
+                    key={item.id}
+                    className="bg-neutral-950 border border-neutral-800/80 rounded-xl p-3 space-y-1.5"
+                  >
+                    <p className="text-[11px] font-mono text-neutral-400">
+                      {new Date(item.created_at).toLocaleString("es-CO")}
+                    </p>
+                    {item.sets.map((s) => (
+                      <p key={s.id} className="text-xs text-neutral-200">
+                        <span className="font-medium">{s.exercise_name}:</span>{" "}
+                        <span className="font-mono text-emerald-400">
+                          {s.weight} kg × {s.reps}
+                        </span>
+                      </p>
+                    ))}
+                  </div>
+                ))}
               </div>
             )}
           </div>
-
-          {selectedMuscles.length > 0 && (
-            <div className="flex gap-2">
-              <select
-                value={selectedExercise}
-                onChange={(e) => setSelectedExercise(e.target.value)}
-                className="flex-1 rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
-              >
-                <option value="">Selecciona un ejercicio...</option>
-                {filteredExercises.map(({ group, name }) => (
-                  <option key={`${group}-${name}`} value={name}>
-                    [{group}] {name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => handleAddExercise(selectedExercise)}
-                disabled={!selectedExercise}
-                className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-neutral-950 text-sm font-semibold flex items-center gap-1 transition"
-              >
-                <Plus className="w-4 h-4" />
-                Agregar
-              </button>
-            </div>
-          )}
-
-          <div className="flex gap-2 pt-1 border-t border-neutral-800/80">
-            <input
-              type="text"
-              placeholder="¿No está en la lista? Escríbelo aquí..."
-              value={customExercise}
-              onChange={(e) => setCustomExercise(e.target.value)}
-              className="flex-1 rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-xs focus:outline-none focus:border-emerald-500"
-            />
-            <button
-              type="button"
-              onClick={() => handleAddExercise(customExercise)}
-              disabled={!customExercise.trim()}
-              className="px-3 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 disabled:opacity-40 text-xs font-medium transition"
-            >
-              Añadir
-            </button>
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          {activeRoutine.exercises.map((exercise) => {
-            const exSets = sessionSets.filter(
-              (s) => s.exercise_name === exercise
-            );
-            const exLastSets = lastPerf[exercise] || [];
-
-            return (
-              <div
-                key={exercise}
-                className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="font-semibold text-base">{exercise}</h3>
-                    {exLastSets.length > 0 && (
-                      <p className="flex items-center gap-1 text-[11px] text-neutral-400 mt-0.5">
-                        <History className="w-3.5 h-3.5" />
-                        Última:{" "}
-                        {exLastSets
-                          .map((s) => `${s.weight_kg}kg×${s.reps}`)
-                          .join(" · ")}
-                      </p>
-                    )}
-                  </div>
-                  <button
-                    onClick={() => handleRemoveExercise(exercise)}
-                    className="p-1.5 text-neutral-500 hover:text-red-400 transition"
-                    title="Quitar ejercicio de la rutina"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {exSets.length > 0 && (
-                  <div className="space-y-1.5">
-                    {exSets.map((s, idx) => (
-                      <div
-                        key={s.tempId}
-                        className="flex items-center justify-between bg-neutral-950 border border-neutral-800/80 rounded-lg px-3 py-1.5 text-xs"
-                      >
-                        <span className="text-neutral-400">
-                          Serie {idx + 1}
-                        </span>
-                        <span className="font-mono font-medium text-emerald-400">
-                          {s.weight_kg} kg × {s.reps} reps
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          <button
-                            onClick={() => handleDeleteLocalSet(s.tempId)}
-                            className="text-neutral-500 hover:text-red-400"
-                            title="Borrar serie"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2 pt-1">
-                  <input
-                    type="number"
-                    step="0.5"
-                    placeholder="kg"
-                    value={draftWeight[exercise] || ""}
-                    onChange={(e) =>
-                      setDraftWeight({
-                        ...draftWeight,
-                        [exercise]: e.target.value,
-                      })
-                    }
-                    className="w-24 rounded-lg bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-                  />
-                  <input
-                    type="number"
-                    placeholder="reps"
-                    value={draftReps[exercise] || ""}
-                    onChange={(e) =>
-                      setDraftReps({ ...draftReps, [exercise]: e.target.value })
-                    }
-                    className="w-24 rounded-lg bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-                  />
-                  <button
-                    onClick={() => handleAddLocalSet(exercise)}
-                    disabled={workoutStatus === "idle"}
-                    className="flex-1 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-neutral-950 font-semibold py-2 rounded-lg text-sm transition"
-                  >
-                    Añadir serie
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        )}
       </div>
     );
   }
 
+  // Vista principal: lista de rutinas
   return (
     <div className="space-y-4">
       {error && (
@@ -826,17 +771,20 @@ export default function RoutinesModule() {
         </p>
       )}
 
-      <form onSubmit={handleCreateRoutine} className="flex gap-2">
+      <form
+        onSubmit={handleCreateRoutine}
+        className="flex gap-2"
+      >
         <input
           type="text"
-          placeholder="Nombre de la rutina (ej: Push A, Pierna)"
+          placeholder="Nueva rutina (ej: Empuje A, Pierna)..."
           value={newRoutineName}
           onChange={(e) => setNewRoutineName(e.target.value)}
-          className="flex-1 rounded-xl bg-neutral-900 border border-neutral-800 px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+          className="flex-1 rounded-xl bg-neutral-900 border border-neutral-800 px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
         />
         <button
           type="submit"
-          className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-semibold text-sm flex items-center gap-1.5 transition"
+          className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-semibold text-sm transition"
         >
           <Plus className="w-4 h-4" />
           Crear
@@ -845,28 +793,32 @@ export default function RoutinesModule() {
 
       {routines.length === 0 ? (
         <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-6 text-center text-sm text-neutral-400">
-          Todavía no tienes rutinas. Crea la primera arriba.
+          No tienes rutinas creadas aún.
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="grid grid-cols-1 gap-3">
           {routines.map((routine) => (
             <div
               key={routine.id}
-              className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 flex items-center justify-between hover:border-neutral-700 transition"
+              className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 flex items-center justify-between gap-2"
             >
               <button
+                type="button"
                 onClick={() => openRoutine(routine)}
-                className="flex-1 text-left flex items-center justify-between pr-3"
+                className="flex-1 text-left"
               >
-                <div>
-                  <h3 className="font-semibold text-sm">{routine.name}</h3>
-                  <p className="text-xs text-neutral-400 mt-0.5">
-                    {routine.exercises.length} ejercicios
+                <p className="font-semibold text-sm flex items-center gap-2">
+                  <Dumbbell className="w-4 h-4 text-emerald-400" />
+                  {routine.name}
+                </p>
+                {routine.muscle_groups.length > 0 && (
+                  <p className="text-[11px] text-neutral-400 mt-1">
+                    {routine.muscle_groups.join(" · ")}
                   </p>
-                </div>
-                <ChevronRight className="w-4 h-4 text-neutral-500" />
+                )}
               </button>
               <button
+                type="button"
                 onClick={() => handleDeleteRoutine(routine.id)}
                 className="p-2 text-neutral-500 hover:text-red-400 transition"
                 title="Eliminar rutina"

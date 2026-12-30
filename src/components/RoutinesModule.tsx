@@ -9,10 +9,12 @@ import {
   ChevronLeft,
   Timer,
   Play,
+  Pause,
   RotateCcw,
   History,
   Check,
   ChevronDown,
+  Square,
 } from "lucide-react";
 
 type MuscleGroup =
@@ -169,6 +171,12 @@ export default function RoutinesModule() {
   const [history, setHistory] = useState<WorkoutHistoryItem[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
 
+  // Cronómetro general de la rutina
+  const [routineStarted, setRoutineStarted] = useState(false);
+  const [routineRunning, setRoutineRunning] = useState(false);
+  const [routineElapsed, setRoutineElapsed] = useState(0);
+  const routineTimerRef = useRef<NodeJS.Timeout | null>(null);
+
   // Temporizador manual de descanso
   const [restDuration, setRestDuration] = useState(90);
   const [restLeft, setRestLeft] = useState(0);
@@ -187,6 +195,19 @@ export default function RoutinesModule() {
     };
     init();
   }, []);
+
+  useEffect(() => {
+    if (!routineRunning) {
+      if (routineTimerRef.current) clearInterval(routineTimerRef.current);
+      return;
+    }
+    routineTimerRef.current = setInterval(() => {
+      setRoutineElapsed((prev) => prev + 1);
+    }, 1000);
+    return () => {
+      if (routineTimerRef.current) clearInterval(routineTimerRef.current);
+    };
+  }, [routineRunning]);
 
   useEffect(() => {
     if (!timerRunning) {
@@ -209,8 +230,12 @@ export default function RoutinesModule() {
   }, [timerRunning]);
 
   const startTimer = () => {
-    setRestLeft(restDuration);
+    setRestLeft((prev) => (prev > 0 ? prev : restDuration));
     setTimerRunning(true);
+  };
+
+  const pauseTimer = () => {
+    setTimerRunning(false);
   };
 
   const resetTimer = () => {
@@ -300,8 +325,7 @@ export default function RoutinesModule() {
     setRoutines((prev) => prev.filter((r) => r.id !== routineId));
   };
 
-  const openRoutine = async (routine: Routine) => {
-    if (!userId) return;
+  const openRoutine = (routine: Routine) => {
     setError(null);
     setSelectedMuscles(routine.muscle_groups || []);
     setShowMuscleDropdown(false);
@@ -310,25 +334,62 @@ export default function RoutinesModule() {
     setCustomExercise("");
     setSessionExercises(routine.exercises || []);
     setDraftInputs({});
+    setSessionSets([]);
+    setActiveLogId(null);
+    setRoutineStarted(false);
+    setRoutineRunning(false);
+    setRoutineElapsed(0);
     setActiveRoutine(routine);
+  };
 
-    const { data, error: err } = await supabase
-      .from("workout_logs")
-      .insert([
-        {
-          user_id: userId,
-          routine_id: routine.id,
-          routine_name: routine.name,
-        },
-      ])
-      .select()
-      .single();
+  const startRoutine = async () => {
+    if (!userId || !activeRoutine) return;
+    setError(null);
 
-    if (err) {
-      setError(`Error iniciando sesión: ${err.message}`);
-      return;
+    if (!activeLogId) {
+      const { data, error: err } = await supabase
+        .from("workout_logs")
+        .insert([
+          {
+            user_id: userId,
+            routine_id: activeRoutine.id,
+            routine_name: activeRoutine.name,
+          },
+        ])
+        .select()
+        .single();
+
+      if (err) {
+        setError(`Error iniciando rutina: ${err.message}`);
+        return;
+      }
+      setActiveLogId(data.id);
     }
-    setActiveLogId(data.id);
+
+    setRoutineStarted(true);
+    setRoutineRunning(true);
+  };
+
+  const pauseRoutine = () => {
+    setRoutineRunning(false);
+  };
+
+  const finishRoutine = async () => {
+    setRoutineRunning(false);
+    resetTimer();
+
+    if (activeLogId) {
+      await supabase
+        .from("workout_logs")
+        .update({ duration_seconds: routineElapsed })
+        .eq("id", activeLogId);
+    }
+
+    setRoutineStarted(false);
+    setRoutineElapsed(0);
+    setActiveLogId(null);
+    setActiveRoutine(null);
+    setSessionExercises([]);
     setSessionSets([]);
   };
 
@@ -382,7 +443,6 @@ export default function RoutinesModule() {
       const nextSession = [...sessionExercises, exerciseName];
       setSessionExercises(nextSession);
 
-      // Persistir en la lista de ejercicios de la rutina
       if (!activeRoutine.exercises.includes(exerciseName)) {
         const nextRoutineEx = [...activeRoutine.exercises, exerciseName];
         const { error: err } = await supabase
@@ -405,7 +465,12 @@ export default function RoutinesModule() {
   };
 
   const handleAddSetForExercise = async (exerciseName: string) => {
-    if (!activeLogId || !activeRoutine || !userId) return;
+    if (!activeRoutine || !userId) return;
+
+    if (!activeLogId) {
+      setError("Pulsa Iniciar en el cronómetro antes de registrar series.");
+      return;
+    }
 
     const draft = draftInputs[exerciseName] || { weight: "", reps: "" };
     const w = Number(draft.weight);
@@ -455,7 +520,6 @@ export default function RoutinesModule() {
       },
     ]);
 
-    // Mantener el peso y limpiar solo las reps para agilizar la siguiente serie
     setDraftInputs((prev) => ({
       ...prev,
       [exerciseName]: { weight: draft.weight, reps: "" },
@@ -537,7 +601,6 @@ export default function RoutinesModule() {
     );
   }
 
-  // Vista dentro de una rutina activa
   if (activeRoutine) {
     return (
       <div className="space-y-4">
@@ -546,6 +609,7 @@ export default function RoutinesModule() {
             type="button"
             onClick={() => {
               resetTimer();
+              setRoutineRunning(false);
               setActiveRoutine(null);
               setActiveLogId(null);
             }}
@@ -575,6 +639,51 @@ export default function RoutinesModule() {
             {error}
           </p>
         )}
+
+        {/* Cronómetro general y control de la rutina */}
+        <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] text-neutral-400 uppercase tracking-wider">
+              Tiempo de rutina
+            </p>
+            <p className="font-mono text-2xl font-bold text-emerald-400">
+              {formatTime(routineElapsed)}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {!routineRunning ? (
+              <button
+                type="button"
+                onClick={startRoutine}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 text-xs font-semibold transition"
+              >
+                <Play className="w-3.5 h-3.5" />
+                {routineStarted ? "Reanudar" : "Iniciar"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={pauseRoutine}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-neutral-950 text-xs font-semibold transition"
+              >
+                <Pause className="w-3.5 h-3.5" />
+                Pausar
+              </button>
+            )}
+
+            {routineStarted && (
+              <button
+                type="button"
+                onClick={finishRoutine}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-500/15 border border-red-500/40 hover:bg-red-500/25 text-red-300 text-xs font-semibold transition"
+              >
+                <Square className="w-3.5 h-3.5" />
+                Terminar
+              </button>
+            )}
+          </div>
+        </div>
 
         {/* Temporizador manual de descanso */}
         <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3">
@@ -609,14 +718,25 @@ export default function RoutinesModule() {
             ))}
           </div>
           <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={startTimer}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 text-xs font-semibold transition"
-            >
-              <Play className="w-3.5 h-3.5" />
-              Iniciar descanso
-            </button>
+            {!timerRunning ? (
+              <button
+                type="button"
+                onClick={startTimer}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 text-xs font-semibold transition"
+              >
+                <Play className="w-3.5 h-3.5" />
+                {restLeft > 0 ? "Reanudar" : "Iniciar descanso"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={pauseTimer}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-neutral-950 text-xs font-semibold transition"
+              >
+                <Pause className="w-3.5 h-3.5" />
+                Pausar
+              </button>
+            )}
             <button
               type="button"
               onClick={resetTimer}
@@ -628,7 +748,7 @@ export default function RoutinesModule() {
           </div>
         </div>
 
-        {/* Selector desplegable de grupos musculares (sincronizado en Supabase) */}
+        {/* Selector desplegable de grupos musculares */}
         <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-2">
           <button
             type="button"
@@ -677,7 +797,7 @@ export default function RoutinesModule() {
           )}
         </div>
 
-        {/* Agregar ejercicio a la rutina/sesión */}
+        {/* Agregar ejercicio */}
         <form
           onSubmit={handleAddExerciseToSession}
           className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3"
@@ -761,7 +881,6 @@ export default function RoutinesModule() {
                     </button>
                   </div>
 
-                  {/* Series guardadas de este ejercicio */}
                   {setsForEx.length > 0 && (
                     <div className="space-y-1.5">
                       {setsForEx.map((s, idx) => (
@@ -790,7 +909,6 @@ export default function RoutinesModule() {
                     </div>
                   )}
 
-                  {/* Agregar nueva serie dentro del ejercicio */}
                   <div className="flex gap-2 pt-1">
                     <input
                       type="number"

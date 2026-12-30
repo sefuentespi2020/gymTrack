@@ -315,6 +315,7 @@ export default function RoutinesModule() {
         {
           user_id: userId,
           routine_id: routine.id,
+          routine_name: routine.name,
         },
       ])
       .select()

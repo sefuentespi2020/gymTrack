@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { Dumbbell, Utensils, LogOut } from "lucide-react";
 import RoutinesModule from "@/components/RoutinesModule";
+import DailyLogModule from "@/components/DailyLogModule";
 
 export default function HomePage() {
   const router = useRouter();
@@ -91,13 +92,7 @@ export default function HomePage() {
           </button>
         </div>
 
-        {activeTab === "routines" ? (
-          <RoutinesModule />
-        ) : (
-          <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-6 text-sm text-neutral-400">
-            Aquí va el Log Diario (comidas: calorías, proteína, carbs; agua; pasos; horas de sueño y metas).
-          </div>
-        )}
+        {activeTab === "routines" ? <RoutinesModule /> : <DailyLogModule />}
       </main>
     </div>
   );

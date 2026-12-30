@@ -150,17 +150,19 @@ export default function RoutinesModule() {
   // Rutina activa / sesión
   const [activeRoutine, setActiveRoutine] = useState<Routine | null>(null);
   const [activeLogId, setActiveLogId] = useState<string | null>(null);
+  const [sessionExercises, setSessionExercises] = useState<string[]>([]);
   const [sessionSets, setSessionSets] = useState<SetEntry[]>([]);
 
-  // Grupos musculares y ejercicios
+  // Inputs por ejercicio (peso y reps independientes)
+  const [draftInputs, setDraftInputs] = useState<
+    Record<string, { weight: string; reps: string }>
+  >({});
+
+  // Grupos musculares y selector de nuevo ejercicio
   const [selectedMuscles, setSelectedMuscles] = useState<MuscleGroup[]>([]);
   const [showMuscleDropdown, setShowMuscleDropdown] = useState(false);
   const [selectedExercise, setSelectedExercise] = useState("");
   const [customExercise, setCustomExercise] = useState("");
-
-  // Registro de serie
-  const [weight, setWeight] = useState("");
-  const [reps, setReps] = useState("");
 
   // Historial de la rutina
   const [showHistory, setShowHistory] = useState(false);
@@ -186,7 +188,6 @@ export default function RoutinesModule() {
     init();
   }, []);
 
-  // Control del temporizador
   useEffect(() => {
     if (!timerRunning) {
       if (timerRef.current) clearInterval(timerRef.current);
@@ -306,9 +307,11 @@ export default function RoutinesModule() {
     setShowMuscleDropdown(false);
     setShowHistory(false);
     setSelectedExercise("");
+    setCustomExercise("");
+    setSessionExercises(routine.exercises || []);
+    setDraftInputs({});
     setActiveRoutine(routine);
 
-    // Crear un nuevo workout_log para esta sesión (incluyendo routine_name)
     const { data, error: err } = await supabase
       .from("workout_logs")
       .insert([
@@ -363,27 +366,62 @@ export default function RoutinesModule() {
     ])
   );
 
-  const handleAddSet = async (e: React.FormEvent) => {
+  const handleAddExerciseToSession = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeLogId || !activeRoutine || !userId) return;
+    if (!activeRoutine) return;
 
     const exerciseName = customExercise.trim() || selectedExercise;
     if (!exerciseName) {
-      setError("Selecciona o escribe un ejercicio.");
-      return;
-    }
-
-    const w = Number(weight);
-    const r = Number(reps);
-    if (!Number.isFinite(w) || !Number.isFinite(r) || r <= 0) {
-      setError("Ingresa peso y repeticiones válidas.");
+      setError("Selecciona o escribe un ejercicio para agregar.");
       return;
     }
 
     setError(null);
 
-    const nextSetNumber =
-      sessionSets.filter((s) => s.exercise_name === exerciseName).length + 1;
+    if (!sessionExercises.includes(exerciseName)) {
+      const nextSession = [...sessionExercises, exerciseName];
+      setSessionExercises(nextSession);
+
+      // Persistir en la lista de ejercicios de la rutina
+      if (!activeRoutine.exercises.includes(exerciseName)) {
+        const nextRoutineEx = [...activeRoutine.exercises, exerciseName];
+        const { error: err } = await supabase
+          .from("routines")
+          .update({ exercises: nextRoutineEx })
+          .eq("id", activeRoutine.id);
+
+        if (!err) {
+          const updated = { ...activeRoutine, exercises: nextRoutineEx };
+          setActiveRoutine(updated);
+          setRoutines((prev) =>
+            prev.map((rt) => (rt.id === updated.id ? updated : rt))
+          );
+        }
+      }
+    }
+
+    setSelectedExercise("");
+    setCustomExercise("");
+  };
+
+  const handleAddSetForExercise = async (exerciseName: string) => {
+    if (!activeLogId || !activeRoutine || !userId) return;
+
+    const draft = draftInputs[exerciseName] || { weight: "", reps: "" };
+    const w = Number(draft.weight);
+    const r = Number(draft.reps);
+
+    if (!Number.isFinite(w) || !Number.isFinite(r) || r <= 0) {
+      setError(`Ingresa peso y repeticiones válidas para "${exerciseName}".`);
+      return;
+    }
+
+    setError(null);
+
+    const existingForExercise = sessionSets.filter(
+      (s) => s.exercise_name === exerciseName
+    );
+    const nextSetNumber = existingForExercise.length + 1;
 
     const { data, error: err } = await supabase
       .from("workout_sets")
@@ -417,26 +455,11 @@ export default function RoutinesModule() {
       },
     ]);
 
-    // Guardar ejercicio personalizado en la rutina si no existía
-    if (
-      customExercise.trim() &&
-      !activeRoutine.exercises.includes(customExercise.trim())
-    ) {
-      const nextExercises = [...activeRoutine.exercises, customExercise.trim()];
-      await supabase
-        .from("routines")
-        .update({ exercises: nextExercises })
-        .eq("id", activeRoutine.id);
-      const updated = { ...activeRoutine, exercises: nextExercises };
-      setActiveRoutine(updated);
-      setRoutines((prev) =>
-        prev.map((rt) => (rt.id === updated.id ? updated : rt))
-      );
-      setSelectedExercise(customExercise.trim());
-      setCustomExercise("");
-    }
-
-    setReps("");
+    // Mantener el peso y limpiar solo las reps para agilizar la siguiente serie
+    setDraftInputs((prev) => ({
+      ...prev,
+      [exerciseName]: { weight: draft.weight, reps: "" },
+    }));
   };
 
   const handleDeleteSet = async (setId: string) => {
@@ -449,6 +472,25 @@ export default function RoutinesModule() {
       return;
     }
     setSessionSets((prev) => prev.filter((s) => s.id !== setId));
+  };
+
+  const handleRemoveExerciseFromSession = async (exerciseName: string) => {
+    if (!activeRoutine) return;
+    const nextSession = sessionExercises.filter((ex) => ex !== exerciseName);
+    setSessionExercises(nextSession);
+
+    const { error: err } = await supabase
+      .from("routines")
+      .update({ exercises: nextSession })
+      .eq("id", activeRoutine.id);
+
+    if (!err) {
+      const updated = { ...activeRoutine, exercises: nextSession };
+      setActiveRoutine(updated);
+      setRoutines((prev) =>
+        prev.map((rt) => (rt.id === updated.id ? updated : rt))
+      );
+    }
   };
 
   const loadHistory = async () => {
@@ -499,7 +541,6 @@ export default function RoutinesModule() {
   if (activeRoutine) {
     return (
       <div className="space-y-4">
-        {/* Cabecera */}
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
@@ -636,14 +677,13 @@ export default function RoutinesModule() {
           )}
         </div>
 
-        {/* Registrar serie */}
+        {/* Agregar ejercicio a la rutina/sesión */}
         <form
-          onSubmit={handleAddSet}
+          onSubmit={handleAddExerciseToSession}
           className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3"
         >
-          <h3 className="text-sm font-semibold">Registrar serie</h3>
-
-          <div className="space-y-2">
+          <h3 className="text-sm font-semibold">Agregar ejercicio</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <select
               value={selectedExercise}
               onChange={(e) => {
@@ -671,70 +711,124 @@ export default function RoutinesModule() {
               className="w-full rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
             />
           </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              type="number"
-              step="0.5"
-              placeholder="Peso (kg)"
-              value={weight}
-              onChange={(e) => setWeight(e.target.value)}
-              className="rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-            />
-            <input
-              type="number"
-              placeholder="Reps"
-              value={reps}
-              onChange={(e) => setReps(e.target.value)}
-              className="rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-            />
-          </div>
-
           <button
             type="submit"
             className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-semibold text-sm transition"
           >
             <Plus className="w-4 h-4" />
-            Agregar serie
+            Agregar ejercicio
           </button>
         </form>
 
-        {/* Series de la sesión actual */}
-        <div className="space-y-2">
+        {/* Tarjetas independientes por ejercicio */}
+        <div className="space-y-3">
           <h3 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider">
-            Series de hoy ({sessionSets.length})
+            Ejercicios en esta sesión ({sessionExercises.length})
           </h3>
-          {sessionSets.length === 0 ? (
+
+          {sessionExercises.length === 0 ? (
             <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 text-center text-xs text-neutral-400">
-              Aún no has registrado series en esta sesión.
+              Agrega un ejercicio arriba para empezar a registrar sus series.
             </div>
           ) : (
-            sessionSets.map((s) => (
-              <div
-                key={s.id}
-                className="bg-neutral-900 border border-neutral-800 rounded-2xl px-4 py-3 flex items-center justify-between gap-2"
-              >
-                <div>
-                  <p className="text-sm font-medium">
-                    {s.exercise_name}{" "}
-                    <span className="text-[11px] text-neutral-500 font-mono">
-                      #{s.set_number}
-                    </span>
-                  </p>
-                  <p className="text-xs text-emerald-400 font-mono">
-                    {s.weight} kg × {s.reps} reps
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteSet(s.id)}
-                  className="p-1.5 text-neutral-500 hover:text-red-400 transition"
-                  title="Eliminar serie"
+            sessionExercises.map((exerciseName) => {
+              const setsForEx = sessionSets.filter(
+                (s) => s.exercise_name === exerciseName
+              );
+              const draft = draftInputs[exerciseName] || {
+                weight: "",
+                reps: "",
+              };
+
+              return (
+                <div
+                  key={exerciseName}
+                  className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-3"
                 >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-sm font-semibold text-neutral-100">
+                      {exerciseName}
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleRemoveExerciseFromSession(exerciseName)
+                      }
+                      className="p-1 text-neutral-500 hover:text-red-400 transition"
+                      title="Quitar ejercicio de la rutina"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Series guardadas de este ejercicio */}
+                  {setsForEx.length > 0 && (
+                    <div className="space-y-1.5">
+                      {setsForEx.map((s, idx) => (
+                        <div
+                          key={s.id}
+                          className="flex items-center justify-between rounded-xl bg-neutral-950 border border-neutral-800/80 px-3 py-2 text-xs"
+                        >
+                          <div className="flex items-center gap-3">
+                            <span className="font-mono text-neutral-500">
+                              #{idx + 1}
+                            </span>
+                            <span className="font-mono text-emerald-400 font-medium">
+                              {s.weight} kg × {s.reps} reps
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSet(s.id)}
+                            className="text-neutral-500 hover:text-red-400 transition"
+                            title="Eliminar serie"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Agregar nueva serie dentro del ejercicio */}
+                  <div className="flex gap-2 pt-1">
+                    <input
+                      type="number"
+                      step="0.5"
+                      placeholder="Peso (kg)"
+                      value={draft.weight}
+                      onChange={(e) =>
+                        setDraftInputs((prev) => ({
+                          ...prev,
+                          [exerciseName]: { ...draft, weight: e.target.value },
+                        }))
+                      }
+                      className="w-full rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-xs focus:outline-none focus:border-emerald-500"
+                    />
+                    <input
+                      type="number"
+                      placeholder="Reps"
+                      value={draft.reps}
+                      onChange={(e) =>
+                        setDraftInputs((prev) => ({
+                          ...prev,
+                          [exerciseName]: { ...draft, reps: e.target.value },
+                        }))
+                      }
+                      className="w-full rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-xs focus:outline-none focus:border-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddSetForExercise(exerciseName)}
+                      className="shrink-0 flex items-center gap-1 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-semibold text-xs transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Serie
+                    </button>
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
 

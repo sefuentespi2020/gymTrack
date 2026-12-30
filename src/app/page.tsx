@@ -3,14 +3,17 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import { Dumbbell, Utensils, LogOut } from "lucide-react";
+import { Dumbbell, Utensils, LogOut, Trophy } from "lucide-react";
 import RoutinesModule from "@/components/RoutinesModule";
 import DailyLogModule from "@/components/DailyLogModule";
+import PersonalRecords from "@/components/PersonalRecords";
 
 export default function HomePage() {
   const router = useRouter();
   const [userEmail, setUserEmail] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"routines" | "daily">("routines");
+  const [activeTab, setActiveTab] = useState<"routines" | "daily" | "prs">(
+    "routines"
+  );
   const [checking, setChecking] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -107,7 +110,7 @@ export default function HomePage() {
 
       {/* Tabs */}
       <main className="max-w-3xl mx-auto px-4 py-6">
-        <div className="grid grid-cols-2 gap-2 bg-neutral-900 p-1 rounded-xl border border-neutral-800 mb-6">
+        <div className="grid grid-cols-3 gap-2 bg-neutral-900 p-1 rounded-xl border border-neutral-800 mb-6">
           <button
             onClick={() => setActiveTab("routines")}
             className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition ${
@@ -119,6 +122,7 @@ export default function HomePage() {
             <Dumbbell className="w-4 h-4" />
             Rutinas
           </button>
+
           <button
             onClick={() => setActiveTab("daily")}
             className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition ${
@@ -130,9 +134,27 @@ export default function HomePage() {
             <Utensils className="w-4 h-4" />
             Log Diario
           </button>
+
+          <button
+            onClick={() => setActiveTab("prs")}
+            className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition ${
+              activeTab === "prs"
+                ? "bg-emerald-500 text-neutral-950"
+                : "text-neutral-400 hover:text-neutral-200"
+            }`}
+          >
+            <Trophy className="w-4 h-4" />
+            PRs
+          </button>
         </div>
 
-        {activeTab === "routines" ? <RoutinesModule /> : <DailyLogModule />}
+        {activeTab === "routines" ? (
+          <RoutinesModule />
+        ) : activeTab === "daily" ? (
+          <DailyLogModule />
+        ) : (
+          <PersonalRecords />
+        )}
       </main>
     </div>
   );
